@@ -1,5 +1,6 @@
-import { Controller, Get, Param } from '@nestjs/common';
+import { Controller, Get, Param, Delete, UseGuards } from '@nestjs/common';
 import { CountriesService } from './countries.service';
+import { ApiTokenGuard } from '../guards/api-token.guard';
 
 @Controller('countries')
 export class CountriesController {
@@ -17,5 +18,11 @@ export class CountriesController {
       return { message: 'Country not found', source: result.source };
     }
     return { source: result.source, data: result.data };
+  }
+
+  @Delete(':alpha3Code')
+  @UseGuards(ApiTokenGuard)
+  delete(@Param('alpha3Code') alpha3Code: string) {
+    return this.countriesService.deleteFromCache(alpha3Code);
   }
 }

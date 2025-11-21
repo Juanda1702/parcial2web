@@ -68,6 +68,7 @@ Countries
 TravelPlans
 
 - `POST /travel-plans` → Crea un plan de viaje. Body (JSON):
+
   ```json
   {
     "countryCode": "COL",
@@ -80,6 +81,7 @@ TravelPlans
 
   - Valida DTO; si el país no está en caché, lo obtiene a través del módulo de países.
   - Respuesta incluye `countrySource` indicando si fue caché o API.
+
 - `GET /travel-plans` → Lista todos los planes.
 - `GET /travel-plans/:id` → Obtiene un plan por id.
 
@@ -90,14 +92,63 @@ Validación global con `ValidationPipe` (`whitelist`, `forbidNonWhitelisted`, `t
 ## Pruebas sugeridas
 
 1. Consultar un país no cacheado:
-   - `GET /countries/FRA` → Debe responder `source: "api"` y persistir en BD.
+   - `/countries/COL` → Debe responder `source: "api"` y persistir en BD.
 
 2. Consultar el mismo país nuevamente:
-   - `GET /countries/FRA` → Debe responder `source: "cache"`.
+   - `/countries/COL` → Debe responder `source: "cache"`.
 
 3. Crear un plan de viaje (país cacheado o no):
-   - `POST /travel-plans` con `countryCode: "FRA"` → Debe crear el plan; si el país no existía, se crea automáticamente vía módulo de países.
+   - `/travel-plans -H "Content-Type: application/json" -d "{\"countryCode\":\"COL\",\"title\":\"Ruta Cafetera\",\"startDate\":\"2025-12-10\",\"endDate\":\"2025-12-20\",\"notes\":\"Manizales y Armenia\"}"` → Debe crear el plan; si el país no existía, se crea automáticamente vía módulo de países.
 
 ## Notas
 
 - Si PowerShell bloquea `npm`, usa `npm.cmd` como en los ejemplos.
+
+---
+
+## Ampliación del Parcial/Extensión API
+
+Se añadio un endpoint protegido para eliminar países de la caché: `DELETE /countries/:alpha3Code`. La operación elimina únicamente si el país existe en la base local y no tiene planes de viaje asociados. Si hay planes asociados, se responde error de conflicto. También se agrego un guard de autorización por header que restringe el uso del endpoint de borrado a peticiones con token válido. Y por último, se añadio un middleware de logging aplicado a `/countries` y `/travel-plans` que registra método, ruta, código de estado y tiempo total de procesamiento por petición.
+
+### Endpoint protegido: `DELETE /countries/:alpha3Code`
+
+Este endpoint permite eliminar manualmente un país previamente cacheado, garantizando que no se rompa la integridad de los planes de viaje. Se invoca como `DELETE /countries/:alpha3Code` y exige el header `x-auth-token` con un token válido. Antes de borrar, el servicio verifica que el país exista en la base local y que no tenga planes asociados. Según la validación puede devolver: `200 OK` con `{ deleted: true, code: "XXX" }`, `401` si falta el header, `403` si el token no coincide, `404` si el país no está cacheado y `409` si existen planes de viaje relacionados.
+
+La implementación se concentra en el controlador `src/countries/countries.controller.ts` y en el método `deleteFromCache` del servicio `src/countries/countries.service.ts`, donde se realizan las comprobaciones de existencia y el conteo de planes (`TravelPlan`). El módulo `CountriesModule` provee acceso al repositorio de `TravelPlan` para ejecutar el conteo sin romper la modularidad.
+
+Validación rápida (CMD en Windows, usando curl de Git Bash o equivalente):
+
+```bash
+# Intentar borrar sin token → 401
+curl -X DELETE http://localhost:3000/countries/FRA
+
+# Intentar borrar con token inválido → 403
+curl -X DELETE http://localhost:3000/countries/FRA -H "x-auth-token: invalido"
+
+# Configurar token por defecto y borrar (si no hay planes asociados) → 200
+curl -X DELETE http://localhost:3000/countries/FRA -H "x-auth-token: parcial2-token"
+```
+
+Si hay planes asociados al país, la API responderá `409 Conflict` e impedirá el borrado.
+
+### Guard de autorización
+
+El guard creado se encuentra en `src/guards/api-token.guard.ts` y encapsula la lógica de autorización basada en un token simple transmitido mediante el header `x-auth-token`. Durante la fase de ejecución de la petición, toma el valor del header y lo compara contra `process.env.API_TOKEN` (o el valor por defecto `parcial2-token`). Si el header está ausente arroja `UnauthorizedException` (401); si el valor no coincide genera `ForbiddenException` (403); sólo cuando pasa estas validaciones permite que el flujo ingrese al handler de borrado. De esta forma el guard se mantiene aislado, reutilizable y aplicado únicamente al endpoint sensible, sin afectar el resto de las operaciones de lectura o creación.
+
+Validación rápida (CMD en Windows, usando curl de Git Bash o equivalente):
+
+```bash
+curl -X DELETE http://localhost:3000/countries/FRA -H "x-auth-token: mi-token-seguro"
+```
+
+### Middleware de logging
+
+El middleware se ubicó en `src/common/middleware/logging.middleware.ts` y se ejecuta para cada petición dirigida a las rutas del dominio funcional (`/countries` y `/travel-plans`). Envuelve el ciclo de vida de la solicitud midiendo el tiempo con `process.hrtime.bigint()` y al finalizar (`res.on('finish')`) emite una línea de log con el formato `<METHOD> <RUTA> -> <STATUS> (<TIEMPO> ms)`.
+
+Ejemplo de salida en consola:
+
+```
+GET /countries -> 200 (3.4 ms)
+POST /travel-plans -> 201 (12.8 ms)
+DELETE /countries/FRA -> 409 (2.1 ms)
+```
